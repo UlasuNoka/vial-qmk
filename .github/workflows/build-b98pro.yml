@@ -1,0 +1,78 @@
+name: Build YUNZII B98 PRO (Vial)
+
+on:
+  push:
+    branches:
+      - 'b98pro*'
+  workflow_dispatch:
+    inputs:
+      bts_mode:
+        description: 'Бездротова бібліотека (open_source / both / factory_blob)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - open_source
+          - factory_blob
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/qmk/qmk_cli:latest
+
+    steps:
+      - name: Configure git
+        run: |
+          git config --global --add safe.directory '*'
+          git config --global url."https://github.com/".insteadOf git://github.com/
+
+      - name: Checkout repository & submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Initialize submodules
+        run: make git-submodule || git submodule update --init --recursive
+
+      - name: Build Step 1 (Factory lib_bts.a Blob)
+        if: ${{ (github.event.inputs.bts_mode || 'both') != 'open_source' }}
+        run: |
+          make hfdkb/si2911:vial USE_OPEN_BTS=no EXTRAFLAGS="-Wno-error"
+          arm-none-eabi-size .build/hfdkb_si2911_vial.elf
+          mkdir -p artifacts
+          cp hfdkb_si2911_vial.bin artifacts/b98pro_vial_STEP1_BLOB.bin
+
+      - name: Build Step 2 (Open-Source bts_lib.c)
+        if: ${{ (github.event.inputs.bts_mode || 'both') != 'factory_blob' }}
+        run: |
+          make clean
+          make hfdkb/si2911:vial USE_OPEN_BTS=yes EXTRAFLAGS="-Wno-error"
+          arm-none-eabi-size .build/hfdkb_si2911_vial.elf
+          mkdir -p artifacts
+          cp hfdkb_si2911_vial.bin artifacts/b98pro_vial_STEP2_OPEN.bin
+
+      - name: Verify Binary Vector Table & Size
+        run: |
+          python3 - << 'PYEOF'
+          import glob, struct, os
+          bins = glob.glob("artifacts/*.bin")
+          assert bins, "No .bin files found!"
+          for b in bins:
+              size = os.path.getsize(b)
+              with open(b, "rb") as f:
+                  sp, pc = struct.unpack("<II", f.read(8))
+              print(f"[{b}] Size: {size} B | SP: 0x{sp:08X} | Reset: 0x{pc:08X}")
+              assert 30000 <= size <= 262144, f"Bad size: {size}"
+              assert (sp >> 24) == 0x20, f"Bad SP: 0x{sp:08X}"
+              assert (pc >> 24) == 0x08 and (pc & 1) == 1, f"Bad Reset: 0x{pc:08X}"
+          print("All Vial binaries verified successfully!")
+          PYEOF
+
+      - name: Upload Compiled Firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: yunzii-b98pro-vial-firmware
+          path: artifacts/*.bin
+          if-no-files-found: error
