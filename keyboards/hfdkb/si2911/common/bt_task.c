@@ -225,7 +225,6 @@ bool get_low_vol_off(void) {
 #include "host_driver.h"
 #include "action_util.h"
 
-extern uint8_t keyboard_protocol;
 static host_driver_t *usb_host_driver = NULL;
 
 static uint8_t bts_host_keyboard_leds(void) { return bts_info.bt_info.indictor_rgb_s; }
@@ -260,7 +259,6 @@ static void bt_sync_host_driver(void) {
     host_driver_t *cur = host_get_driver();
     if (cur && cur != &bts_host_driver) usb_host_driver = cur;
     if (dev_info.devs != DEVS_USB) {
-        keyboard_protocol = 1;
         if (cur != &bts_host_driver) host_set_driver(&bts_host_driver);
     } else if (usb_host_driver && cur != usb_host_driver) {
         host_set_driver(usb_host_driver);
