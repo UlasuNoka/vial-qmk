@@ -87,6 +87,11 @@
       "name": "WIN _TSK",
       "title": "Turn back to desktop in windows",
       "shortName": "WIN_TSK"
+    },
+    {
+      "name": "React Mode",
+      "title": "Toggle RGB react on press/release",
+      "shortName": "REACT_TOG"
     }
   ],
   "layouts": {

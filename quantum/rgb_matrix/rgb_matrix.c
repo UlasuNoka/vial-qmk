@@ -17,6 +17,15 @@
  */
 
 #include "rgb_matrix.h"
+
+__attribute__((weak)) bool rgb_matrix_react_on_press_kb(void);
+__attribute__((weak)) bool rgb_matrix_react_on_press_kb(void) {
+#ifdef RGB_MATRIX_KEYRELEASES
+    return false;
+#else
+    return true;
+#endif
+}
 #include "progmem.h"
 #include "eeconfig.h"
 #include "keyboard.h"
@@ -176,11 +185,7 @@ void rgb_matrix_handle_key_event(uint8_t row, uint8_t col, bool pressed) {
     uint8_t led[LED_HITS_TO_REMEMBER];
     uint8_t led_count = 0;
 
-#    if defined(RGB_MATRIX_KEYRELEASES)
-    if (!pressed)
-#    elif defined(RGB_MATRIX_KEYPRESSES)
-    if (pressed)
-#    endif // defined(RGB_MATRIX_KEYRELEASES)
+    if (rgb_matrix_react_on_press_kb() ? pressed : !pressed)
     {
         led_count = rgb_matrix_map_row_column_to_led(row, col, led);
     }
@@ -204,11 +209,7 @@ void rgb_matrix_handle_key_event(uint8_t row, uint8_t col, bool pressed) {
 #endif // RGB_MATRIX_KEYREACTIVE_ENABLED
 
 #if defined(RGB_MATRIX_FRAMEBUFFER_EFFECTS) && defined(ENABLE_RGB_MATRIX_TYPING_HEATMAP)
-#    if defined(RGB_MATRIX_KEYRELEASES)
-    if (!pressed)
-#    else
-    if (pressed)
-#    endif // defined(RGB_MATRIX_KEYRELEASES)
+    if (rgb_matrix_react_on_press_kb() ? pressed : !pressed)
     {
         if (rgb_matrix_config.mode == RGB_MATRIX_TYPING_HEATMAP) {
             process_rgb_matrix_typing_heatmap(row, col);

@@ -158,6 +158,14 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             return false;
         }
 
+        case REACT_TOG: {
+            if (record->event.pressed) {
+                dev_info.react_on_press = !dev_info.react_on_press;
+                eeconfig_update_user(dev_info.raw);
+            }
+            return false;
+        }
+
         case WIN_TSK: {
             if (record->event.pressed) { register_code(KC_LWIN); register_code(KC_TAB); }
             else { unregister_code(KC_TAB); unregister_code(KC_LWIN); }
@@ -367,3 +375,7 @@ bool is_fully_charged(void) {
     return f_ChargeFull;
 }
 #endif
+
+bool rgb_matrix_react_on_press_kb(void) {
+    return dev_info.react_on_press;
+}
