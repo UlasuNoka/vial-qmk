@@ -96,3 +96,6 @@ void lp_system_sleep(void);
 
 void bts_set_nkro(bool state);
 bool bts_get_nkro(void);
+void bts_clear_reports(void);
+void bts_send_keyboard_report(uint8_t mods, const uint8_t *keys);
+void bts_send_nkro_report(uint8_t mods, const uint8_t *bits, uint8_t bits_len);

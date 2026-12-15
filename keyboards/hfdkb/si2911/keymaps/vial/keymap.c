@@ -159,23 +159,8 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         }
 
         case WIN_TSK: {
-            if (record->event.pressed) {
-                if (dev_info.devs == DEVS_USB) {
-                    register_code(KC_LWIN);
-                    register_code(KC_TAB);
-                } else {
-                    bts_process_keys(KC_LWIN, 1, dev_info.devs, 0, KEY_NUM);
-                    bts_process_keys(KC_TAB, 1, dev_info.devs, 0, KEY_NUM);
-                }
-            } else {
-                if (dev_info.devs == DEVS_USB) {
-                    unregister_code(KC_TAB);
-                    unregister_code(KC_LWIN);
-                } else {
-                    bts_process_keys(KC_TAB, 0, dev_info.devs, 0, KEY_NUM);
-                    bts_process_keys(KC_LWIN, 0, dev_info.devs, 0, KEY_NUM);
-                }
-            }
+            if (record->event.pressed) { register_code(KC_LWIN); register_code(KC_TAB); }
+            else { unregister_code(KC_TAB); unregister_code(KC_LWIN); }
             return false;
         }
 

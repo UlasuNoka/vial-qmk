@@ -148,9 +148,7 @@ const snled27351_led_t PROGMEM g_snled27351_leds[SNLED27351_LED_COUNT] = {
 // clang-format on
 bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
     if (get_low_vol_off()) {
-        bts_process_keys(keycode, 0, dev_info.devs, keymap_config.no_gui, KEY_NUM);
-        bts_task(dev_info.devs);
-
+        clear_keyboard();
         return false;
     }
 

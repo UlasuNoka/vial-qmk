@@ -221,234 +221,49 @@ bool get_low_vol_off(void) {
     return low_vol_off;
 }
 
-#include "command.h"
-#include "action.h"
+#include "host.h"
+#include "host_driver.h"
+#include "action_util.h"
 
-void register_mouse(uint8_t mouse_keycode, bool pressed);
-/** \brief Utilities for actions. (FIXME: Needs better description)
- *
- * FIXME: Needs documentation.
- */
-__attribute__((weak)) void register_code(uint8_t code) {
-    if (dev_info.devs) {
-        WL_PROCESS_KEYS(code, 1);
-        bts_task(dev_info.devs);
-        while (bts_is_busy()) {
-            wait_ms(1);
-        }
-    } else {
-        if (code == KC_NO) {
-            return;
+extern uint8_t keyboard_protocol;
+static host_driver_t *usb_host_driver = NULL;
 
-#ifdef LOCKING_SUPPORT_ENABLE
-        } else if (KC_LOCKING_CAPS_LOCK == code) {
-#    ifdef LOCKING_RESYNC_ENABLE
-            // Resync: ignore if caps lock already is on
-            if (host_keyboard_leds() & (1 << USB_LED_CAPS_LOCK)) return;
-#    endif
-            add_key(KC_CAPS_LOCK);
-            send_keyboard_report();
-            wait_ms(TAP_HOLD_CAPS_DELAY);
-            del_key(KC_CAPS_LOCK);
-            send_keyboard_report();
-
-        } else if (KC_LOCKING_NUM_LOCK == code) {
-#    ifdef LOCKING_RESYNC_ENABLE
-            if (host_keyboard_leds() & (1 << USB_LED_NUM_LOCK)) return;
-#    endif
-            add_key(KC_NUM_LOCK);
-            send_keyboard_report();
-            wait_ms(100);
-            del_key(KC_NUM_LOCK);
-            send_keyboard_report();
-
-        } else if (KC_LOCKING_SCROLL_LOCK == code) {
-#    ifdef LOCKING_RESYNC_ENABLE
-            if (host_keyboard_leds() & (1 << USB_LED_SCROLL_LOCK)) return;
-#    endif
-            add_key(KC_SCROLL_LOCK);
-            send_keyboard_report();
-            wait_ms(100);
-            del_key(KC_SCROLL_LOCK);
-            send_keyboard_report();
-#endif
-
-        } else if (IS_BASIC_KEYCODE(code)) {
-            // TODO: should push command_proc out of this block?
-            if (command_proc(code)) return;
-
-            // Force a new key press if the key is already pressed
-            // without this, keys with the same keycode, but different
-            // modifiers will be reported incorrectly, see issue #1708
-            if (is_key_pressed(code)) {
-                del_key(code);
-                send_keyboard_report();
-            }
-            add_key(code);
-            send_keyboard_report();
-        } else if (IS_MODIFIER_KEYCODE(code)) {
-            add_mods(MOD_BIT(code));
-            send_keyboard_report();
-
-#ifdef EXTRAKEY_ENABLE
-        } else if (IS_SYSTEM_KEYCODE(code)) {
-            host_system_send(KEYCODE2SYSTEM(code));
-        } else if (IS_CONSUMER_KEYCODE(code)) {
-            host_consumer_send(KEYCODE2CONSUMER(code));
-#endif
-
-        } else if (IS_MOUSE_KEYCODE(code)) {
-            register_mouse(code, true);
-        }
-    }
+static uint8_t bts_host_keyboard_leds(void) { return bts_info.bt_info.indictor_rgb_s; }
+static void    bts_host_send_keyboard(report_keyboard_t *r) { if (r) bts_send_keyboard_report(r->mods, r->keys); }
+static void    bts_host_send_nkro(report_nkro_t *r) { if (r) bts_send_nkro_report(r->mods, r->bits, sizeof(r->bits)); }
+static void    bts_host_send_mouse(report_mouse_t *r) {
+    if (!r) return;
+    uint8_t b[5] = {r->buttons, (uint8_t)r->x, (uint8_t)r->y, (uint8_t)r->v, (uint8_t)r->h};
+    bts_send_mouse_report(b);
 }
-
-/** \brief Utilities for actions. (FIXME: Needs better description)
- *
- * FIXME: Needs documentation.
- */
-__attribute__((weak)) void unregister_code(uint8_t code) {
-    if (dev_info.devs) {
-        WL_PROCESS_KEYS(code, 0);
-        bts_task(dev_info.devs);
-        while (bts_is_busy()) {
-            wait_ms(1);
-        }
-    } else {
-        if (code == KC_NO) {
-            return;
-
-#ifdef LOCKING_SUPPORT_ENABLE
-        } else if (KC_LOCKING_CAPS_LOCK == code) {
-#    ifdef LOCKING_RESYNC_ENABLE
-            // Resync: ignore if caps lock already is off
-            if (!(host_keyboard_leds() & (1 << USB_LED_CAPS_LOCK))) return;
-#    endif
-            add_key(KC_CAPS_LOCK);
-            send_keyboard_report();
-            del_key(KC_CAPS_LOCK);
-            send_keyboard_report();
-
-        } else if (KC_LOCKING_NUM_LOCK == code) {
-#    ifdef LOCKING_RESYNC_ENABLE
-            if (!(host_keyboard_leds() & (1 << USB_LED_NUM_LOCK))) return;
-#    endif
-            add_key(KC_NUM_LOCK);
-            send_keyboard_report();
-            del_key(KC_NUM_LOCK);
-            send_keyboard_report();
-
-        } else if (KC_LOCKING_SCROLL_LOCK == code) {
-#    ifdef LOCKING_RESYNC_ENABLE
-            if (!(host_keyboard_leds() & (1 << USB_LED_SCROLL_LOCK))) return;
-#    endif
-            add_key(KC_SCROLL_LOCK);
-            send_keyboard_report();
-            del_key(KC_SCROLL_LOCK);
-            send_keyboard_report();
+static void bts_host_send_extra(report_extra_t *r) {
+    if (!r) return;
+    if (r->report_id == REPORT_ID_SYSTEM) bts_send_system((uint8_t)r->usage);
+    else if (r->report_id == REPORT_ID_CONSUMER) bts_send_consumer(r->usage);
+}
+#ifdef RAW_ENABLE
+static void bts_host_send_raw_hid(uint8_t *d, uint8_t l) { (void)d; (void)l; }
 #endif
 
-        } else if (IS_BASIC_KEYCODE(code)) {
-            del_key(code);
-            send_keyboard_report();
-        } else if (IS_MODIFIER_KEYCODE(code)) {
-            del_mods(MOD_BIT(code));
-            send_keyboard_report();
-
-#ifdef EXTRAKEY_ENABLE
-        } else if (IS_SYSTEM_KEYCODE(code)) {
-            host_system_send(0);
-        } else if (IS_CONSUMER_KEYCODE(code)) {
-            host_consumer_send(0);
+static host_driver_t bts_host_driver = {
+    .keyboard_leds = bts_host_keyboard_leds,
+    .send_keyboard = bts_host_send_keyboard,
+    .send_nkro     = bts_host_send_nkro,
+    .send_mouse    = bts_host_send_mouse,
+    .send_extra    = bts_host_send_extra,
+#ifdef RAW_ENABLE
+    .send_raw_hid  = bts_host_send_raw_hid,
 #endif
+};
 
-        } else if (IS_MOUSE_KEYCODE(code)) {
-            register_mouse(code, false);
-        }
-    }
-}
-
-void do_code16(uint16_t code, void (*f)(uint8_t));
-
-__attribute__((weak)) void register_code16(uint16_t code) {
-    if (dev_info.devs) {
-        if (QK_MODS_GET_MODS(code) & 0x1) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RCTL, 1);
-            else
-                WL_PROCESS_KEYS(KC_LCTL, 1);
-        }
-        if (QK_MODS_GET_MODS(code) & 0x2) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RSFT, 1);
-            else
-                WL_PROCESS_KEYS(KC_LSFT, 1);
-        }
-        if (QK_MODS_GET_MODS(code) & 0x4) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RALT, 1);
-            else
-                WL_PROCESS_KEYS(KC_LALT, 1);
-        }
-        if (QK_MODS_GET_MODS(code) & 0x8) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RGUI, 1);
-            else
-                WL_PROCESS_KEYS(KC_LGUI, 1);
-        }
-        WL_PROCESS_KEYS(QK_MODS_GET_BASIC_KEYCODE(code), 1);
-        bts_task(dev_info.devs);
-        while (bts_is_busy()) {
-            wait_ms(1);
-        }
-    } else {
-        if (IS_MODIFIER_KEYCODE(code) || code == KC_NO) {
-            do_code16(code, register_mods);
-        } else {
-            do_code16(code, register_weak_mods);
-        }
-        register_code(code);
-    }
-}
-
-__attribute__((weak)) void unregister_code16(uint16_t code) {
-    if (dev_info.devs) {
-        if (QK_MODS_GET_MODS(code) & 0x1) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RCTL, 0);
-            else
-                WL_PROCESS_KEYS(KC_LCTL, 0);
-        }
-        if (QK_MODS_GET_MODS(code) & 0x2) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RSFT, 0);
-            else
-                WL_PROCESS_KEYS(KC_LSFT, 0);
-        }
-        if (QK_MODS_GET_MODS(code) & 0x4) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RALT, 0);
-            else
-                WL_PROCESS_KEYS(KC_LALT, 0);
-        }
-        if (QK_MODS_GET_MODS(code) & 0x8) {
-            if (QK_MODS_GET_MODS(code) & 0x10)
-                WL_PROCESS_KEYS(KC_RGUI, 0);
-            else
-                WL_PROCESS_KEYS(KC_LGUI, 0);
-        }
-        WL_PROCESS_KEYS(QK_MODS_GET_BASIC_KEYCODE(code), 0);
-        bts_task(dev_info.devs);
-        while (bts_is_busy()) {
-            wait_ms(1);
-        }
-    } else {
-        unregister_code(code);
-        if (IS_MODIFIER_KEYCODE(code) || code == KC_NO) {
-            do_code16(code, unregister_mods);
-        } else {
-            do_code16(code, unregister_weak_mods);
-        }
+static void bt_sync_host_driver(void) {
+    host_driver_t *cur = host_get_driver();
+    if (cur && cur != &bts_host_driver) usb_host_driver = cur;
+    if (dev_info.devs != DEVS_USB) {
+        keyboard_protocol = 1;
+        if (cur != &bts_host_driver) host_set_driver(&bts_host_driver);
+    } else if (usb_host_driver && cur != usb_host_driver) {
+        host_set_driver(usb_host_driver);
     }
 }
 
@@ -568,12 +383,8 @@ void bt_task(void) {
     if (timer_elapsed32(last_time) >= TASK_UPDATE_INTERVAL_MS) {
         last_time = timer_read32();
 
+        bt_sync_host_driver();
         if (dev_info.devs != DEVS_USB) {
-            uint8_t keyboard_led_state = 0;
-            led_t  *kb_leds            = (led_t *)&keyboard_led_state;
-            kb_leds->raw               = bts_info.bt_info.indictor_rgb_s;
-            usb_device_state_set_leds(keyboard_led_state);
-
 #ifdef RGB_MATRIX_ENABLE
             close_rgb();
 #endif
@@ -626,73 +437,6 @@ bool bt_process_record(uint16_t keycode, keyrecord_t *record) {
     }
 
     retval = bt_process_record_other(keycode, record);
-
-    if (dev_info.devs != DEVS_USB) {
-        if (retval != false) {
-            if ((keycode > QK_MODS) && (keycode <= QK_MODS_MAX)) {
-                if (QK_MODS_GET_MODS(keycode) & 0x1) {
-                    if (QK_MODS_GET_MODS(keycode) & 0x10)
-                        WL_PROCESS_KEYS(KC_RCTL, record->event.pressed);
-                    else
-                        WL_PROCESS_KEYS(KC_LCTL, record->event.pressed);
-                }
-                if (QK_MODS_GET_MODS(keycode) & 0x2) {
-                    if (QK_MODS_GET_MODS(keycode) & 0x10)
-                        WL_PROCESS_KEYS(KC_RSFT, record->event.pressed);
-                    else
-                        WL_PROCESS_KEYS(KC_LSFT, record->event.pressed);
-                }
-                if (QK_MODS_GET_MODS(keycode) & 0x4) {
-                    if (QK_MODS_GET_MODS(keycode) & 0x10)
-                        WL_PROCESS_KEYS(KC_RALT, record->event.pressed);
-                    else
-                        WL_PROCESS_KEYS(KC_LALT, record->event.pressed);
-                }
-                if (QK_MODS_GET_MODS(keycode) & 0x8) {
-                    if (QK_MODS_GET_MODS(keycode) & 0x10)
-                        WL_PROCESS_KEYS(KC_RGUI, record->event.pressed);
-                    else
-                        WL_PROCESS_KEYS(KC_LGUI, record->event.pressed);
-                }
-                retval = WL_PROCESS_KEYS(QK_MODS_GET_BASIC_KEYCODE(keycode), record->event.pressed);
-            } else if ((keycode >= QK_MOD_TAP) && (keycode <= QK_MOD_TAP_MAX)) {
-                if (record->tap.count == 0) {
-                    if (QK_MODS_GET_MODS(keycode) & 0x1) {
-                        if (QK_MODS_GET_MODS(keycode) & 0x10)
-                            WL_PROCESS_KEYS(KC_RCTL, record->event.pressed);
-                        else
-                            WL_PROCESS_KEYS(KC_LCTL, record->event.pressed);
-                    }
-                    if (QK_MODS_GET_MODS(keycode) & 0x2) {
-                        if (QK_MODS_GET_MODS(keycode) & 0x10)
-                            WL_PROCESS_KEYS(KC_RSFT, record->event.pressed);
-                        else
-                            WL_PROCESS_KEYS(KC_LSFT, record->event.pressed);
-                    }
-                    if (QK_MODS_GET_MODS(keycode) & 0x4) {
-                        if (QK_MODS_GET_MODS(keycode) & 0x10)
-                            WL_PROCESS_KEYS(KC_RALT, record->event.pressed);
-                        else
-                            WL_PROCESS_KEYS(KC_LALT, record->event.pressed);
-                    }
-                    if (QK_MODS_GET_MODS(keycode) & 0x8) {
-                        if (QK_MODS_GET_MODS(keycode) & 0x10)
-                            WL_PROCESS_KEYS(KC_RGUI, record->event.pressed);
-                        else
-                            WL_PROCESS_KEYS(KC_LGUI, record->event.pressed);
-                    }
-                }
-            } else if (IS_BASIC_KEYCODE(keycode)) {
-                if (record->event.pressed) {
-                    register_code(keycode);
-                } else {
-                    unregister_code(keycode);
-                }
-            } else {
-                retval = WL_PROCESS_KEYS(keycode, record->event.pressed);
-            }
-        }
-    }
 
 #ifdef RGB_MATRIX_ENABLE
     open_rgb();
@@ -748,6 +492,9 @@ void bt_switch_mode(uint8_t last_mode, uint8_t now_mode, uint8_t reset) {
     bts_info.bt_info.come_back_err  = false;
     bts_info.bt_info.mode_switched  = false;
     bts_info.bt_info.indictor_rgb_s = 0;
+    clear_keyboard();
+    bts_clear_reports();
+    bt_sync_host_driver();
     eeconfig_update_user(dev_info.raw);
 
     // Handle indicator status and send vendor commands
@@ -1460,7 +1207,7 @@ static void bt_bat_low_level_shutdown(void) {
 // ===========================================
 static void bt_bat_query_period(void) {
     static uint32_t query_vol_time = 0;
-    if (!backlight_sleep_flag && !bt_init_time && !kb_sleep_flag && (bts_info.bt_info.paired) && (timer_elapsed32(query_vol_time) >= 4000)) {
+    if (!backlight_sleep_flag && !bt_init_time && !kb_sleep_flag && (bts_info.bt_info.paired) && (timer_elapsed32(query_vol_time) >= 30000)) {
         query_vol_time = timer_read32();
         bts_send_vendor(v_query_vol);
     }
@@ -1579,43 +1326,12 @@ bool bt_indicators_advanced(uint8_t led_min, uint8_t led_max) {
         // }
     }
 
-    static uint8_t prev_role_ind = 0;
-    uint8_t        curr_role_ind = 0;
-
-    uint8_t cur_layer = get_highest_layer(default_layer_state | layer_state);
-    if (((cur_layer == 1) || (cur_layer == 3)) && IS_VALID_DEVICE(dev_info.devs)) {
-        curr_role_ind |= dev_role_table[dev_info.devs];
-    }
-    if (dev_info.devs == DEVS_USB) {
-        if (USB_DRIVER.state == USB_ACTIVE && timer_elapsed32(USB_switch_time) < USB_CONNECTED_LAST_MS) {
-            curr_role_ind |= ROLE_USB;
-        }
-    } else if (indicator_status && indicator_status != INDICATOR_DISABLED && IS_VALID_DEVICE(dev_info.devs)) {
-        curr_role_ind |= dev_role_table[dev_info.devs];
-    }
+    uint8_t curr_role_ind = 0;
     if (keymap_config.no_gui) curr_role_ind |= ROLE_LWIN;
     bool show_num = (dev_info.devs == DEVS_USB)
                         ? (!host_keyboard_led_state().num_lock && (USB_DRIVER.state != USB_SUSPENDED) && (ind_base_layer == 0))
                         : (!host_keyboard_led_state().num_lock && bts_info.bt_info.paired && (ind_base_layer == 0));
     if (show_num) curr_role_ind |= ROLE_NUM;
-
-#ifdef ENABLE_RGB_MATRIX_RAINDROPS
-    if (rgb_matrix_get_flags() && (rgb_matrix_get_mode() == RGB_MATRIX_RAINDROPS)) {
-        uint8_t cleared = prev_role_ind & ~curr_role_ind;
-        if (cleared) {
-            for (uint8_t i = 0; i < 100; i++) {
-                if ((ind_mask[i] & cleared) && HAS_ANY_FLAGS(g_led_config.flags[i], rgb_matrix_get_flags())) {
-                    hsv_t  hsv    = rgb_matrix_config.hsv;
-                    int8_t deltaH = (int8_t)((hsv.h + 128) - hsv.h) / 4;
-                    hsv.h += (deltaH * random8_max(3));
-                    rgb_t c = hsv_to_rgb(hsv);
-                    rgb_matrix_set_color(i, c.r, c.g, c.b);
-                }
-            }
-        }
-    }
-#endif
-    prev_role_ind = curr_role_ind;
 
     show_current_keyboard_state();
     if (dev_info.devs == DEVS_USB) {

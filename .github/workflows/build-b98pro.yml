@@ -36,18 +36,8 @@ jobs:
       - name: Initialize submodules
         run: make git-submodule || git submodule update --init --recursive
 
-      - name: Build Step 1 (Factory lib_bts.a Blob)
-        if: ${{ (github.event.inputs.bts_mode || 'both') != 'open_source' }}
-        run: |
-          make hfdkb/si2911:vial USE_OPEN_BTS=no EXTRAFLAGS="-Wno-error"
-          arm-none-eabi-size .build/hfdkb_si2911_vial.elf
-          mkdir -p artifacts
-          cp hfdkb_si2911_vial.bin artifacts/b98pro_vial_STEP1_BLOB.bin
-
       - name: Build Step 2 (Open-Source bts_lib.c)
-        if: ${{ (github.event.inputs.bts_mode || 'both') != 'factory_blob' }}
         run: |
-          make clean
           make hfdkb/si2911:vial USE_OPEN_BTS=yes EXTRAFLAGS="-Wno-error"
           arm-none-eabi-size .build/hfdkb_si2911_vial.elf
           mkdir -p artifacts

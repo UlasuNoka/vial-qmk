@@ -18,11 +18,7 @@ SRC += common/lp_sleep.c
 # SRC += common/wwdg.c
 SRC += bled/bled.c
 
-ifeq ($(strip $(USE_OPEN_BTS)), yes)
-    SRC += common/bts_lib.c
-else
-    LDFLAGS += -L $(RULES_MK_DIR)/common -l_bts
-endif
+SRC += common/bts_lib.c
 
 VPATH += $(RULES_MK_DIR)/common
 VPATH += $(RULES_MK_DIR)/bled

@@ -7,6 +7,7 @@
 
 #include "bts_lib.h"
 #include <string.h>
+#include <ch.h>
 
 typedef struct {
     uint8_t *start;
@@ -88,7 +89,6 @@ static uint8_t           smsg_buffer[800];
 static smsg_ctrl_cb_t    smsg_ctrl_cb;
 static uint8_t           smsg_get_data[20];
 static smsg_node_t       smsg_ptr[40];
-static uint8_t           smsg_set_data[20];
 static uint32_t          smsg_timeout;
 static uint8_t           system_report_buf;
 
@@ -104,17 +104,14 @@ static void bts_assert(int cond) {
 
 /* .text.smsg_pop */
 static void smsg_pop(void) {
+    chSysLock();
     smsg_node_t *w = smsg_ctrl_cb.write_ptr;
     smsg_node_t *r = smsg_ctrl_cb.read_ptr;
-    if (r == w) {
-        return;
+    if (r != w) {
+        smsg_node_t *base = smsg_ctrl_cb.base;
+        smsg_ctrl_cb.read_ptr = (r == base + 39) ? base : (r + 1);
     }
-    smsg_node_t *base = smsg_ctrl_cb.base;
-    if (r == base + 39) { /* base + 0x138 bytes */
-        smsg_ctrl_cb.read_ptr = base;
-    } else {
-        smsg_ctrl_cb.read_ptr = r + 1;
-    }
+    chSysUnlock();
 }
 
 /* .text.adjust_speed.constprop.3 */
@@ -174,42 +171,31 @@ static void cl_check_sum(uint32_t len) {
 
 /* .text.set_sevent */
 static bool set_sevent(uint8_t cmd, const uint8_t *data, uint8_t len) {
-    if (len > 19) {
-        return false;
-    }
+    if (len > 19) return false;
     uint8_t total = (uint8_t)(len + 1);
+    uint8_t tmp[20];
+    tmp[0] = cmd;
+    if (len > 0 && data != NULL) memcpy(&tmp[1], data, len);
 
-    smsg_set_data[0] = cmd;
-    if (len > 0 && data != NULL) {
-        memcpy(&smsg_set_data[1], data, len);
-    }
-
+    chSysLock();
     smsg_node_t *base  = smsg_ctrl_cb.base;
     smsg_node_t *w     = smsg_ctrl_cb.write_ptr;
-    smsg_node_t *end_w = base + 39; /* base + 0x138 bytes */
+    smsg_node_t *end_w = base + 39;
     smsg_node_t *r     = smsg_ctrl_cb.read_ptr;
-
-    if (w == end_w) {
-        if (base == r) {
-            return false;
-        }
-    } else {
-        if (r == w + 1) {
-            return false;
-        }
+    if ((w == end_w) ? (base == r) : (r == w + 1)) {
+        chSysUnlock();
+        return false;
     }
-
     if ((uint32_t)((&smsg_buffer[799]) - smsg_ctrl_cb.buf_write_ptr) <= 19) {
         smsg_ctrl_cb.buf_write_ptr = smsg_buffer;
     }
-
     uint8_t *dst = smsg_ctrl_cb.buf_write_ptr;
-    memcpy(dst, smsg_set_data, total);
-
+    memcpy(dst, tmp, total);
     w->start                   = dst;
     w->end                     = dst + total;
     smsg_ctrl_cb.buf_write_ptr = dst + total;
     smsg_ctrl_cb.write_ptr     = (w == end_w) ? base : (w + 1);
+    chSysUnlock();
     return true;
 }
 
@@ -432,6 +418,7 @@ void bts_task(devs_t dev_state) {
                 case 0x33:
                     bts_info->bt_info.pairing = false;
                     bts_info->bt_info.paired  = false;
+                    bts_clear_reports();
                     break;
                 case 0x34:
                     bts_info->bt_info.mode_switched = true;
@@ -463,11 +450,17 @@ void bts_task(devs_t dev_state) {
     }
 
     if (smsg_ctrl_cb.state == 0) {
+        uint32_t len = 0;
+        chSysLock();
         if (smsg_ctrl_cb.read_ptr != smsg_ctrl_cb.write_ptr) {
             uint8_t *start = smsg_ctrl_cb.read_ptr->start;
             uint8_t *end   = smsg_ctrl_cb.read_ptr->end;
-            uint32_t len   = (uint32_t)(end - start);
+            len            = (uint32_t)(end - start);
+            if (len > sizeof(smsg_get_data)) len = sizeof(smsg_get_data);
             memcpy(smsg_get_data, start, len);
+        }
+        chSysUnlock();
+        if (len != 0) {
 
             if (len != 0) {
                 bts_assert(bts_info != NULL);
@@ -564,14 +557,13 @@ void bts_task(devs_t dev_state) {
             }
         }
     } else if (smsg_ctrl_cb.state == 1) {
-        uint32_t now     = bts_info->timer_read32();
-        uint32_t elapsed = (now >= smsg_timeout) ? (bts_info->timer_read32() - smsg_timeout) : (bts_info->timer_read32() + ~smsg_timeout);
+        uint32_t elapsed = bts_info->timer_read32() - smsg_timeout;
         if (elapsed > 5) {
             smsg_ctrl_cb.state = 2;
         }
     } else if (smsg_ctrl_cb.state == 2) {
         uint8_t r = (uint8_t)(retrycnt_5737 + 1);
-        if (r <= 3) {
+        if (r <= 5) {
             retrycnt_5737      = r;
             smsg_ctrl_cb.state = 0;
         } else {
@@ -581,16 +573,16 @@ void bts_task(devs_t dev_state) {
         }
     }
 
-    /* 3. Flush dirty keyboard reports */
+    /* 3. Flush dirty keyboard reports (atomic snapshot) */
     if (dev_state != DEVS_USB) {
-        if (f_report_update & 0x01) {
-            f_report_update &= ~0x01;
-            set_sevent(1, kb_report_buf, 8);
-        }
-        if (f_report_update & 0x02) {
-            f_report_update &= ~0x02;
-            set_sevent(2, nkro_report_buf, 14);
-        }
+        uint8_t flags = 0, kb_snap[8], nk_snap[14];
+        chSysLock();
+        flags = f_report_update;
+        if (flags & 0x01) { memcpy(kb_snap, kb_report_buf, 8); f_report_update &= ~0x01; }
+        if (flags & 0x02) { memcpy(nk_snap, nkro_report_buf, 14); f_report_update &= ~0x02; }
+        chSysUnlock();
+        if (flags & 0x01) set_sevent(1, kb_snap, 8);
+        if (flags & 0x02) set_sevent(2, nk_snap, 14);
     }
 }
 
@@ -730,4 +722,71 @@ bool bts_process_keys(uint16_t keycode, bool pressed, devs_t dev_state, bool no_
 
     /* 6. Unhandled keycodes (MO, LT, MT, etc.) -> handled by QMK */
     return true;
+}
+void bts_clear_reports(void) {
+    chSysLock();
+    memset(kb_report_buf, 0, sizeof(kb_report_buf));
+    memset(nkro_report_buf, 0, sizeof(nkro_report_buf));
+    memset(mouse_report_buf, 0, sizeof(mouse_report_buf));
+    consumer_report_buf = 0;
+    system_report_buf   = 0;
+    f_report_update     = 0;
+    chSysUnlock();
+}
+
+void bts_send_keyboard_report(uint8_t mods, const uint8_t *keys) {
+    uint8_t new_kb[8] = {mods, 0, 0, 0, 0, 0, 0, 0};
+    if (keys) memcpy(&new_kb[2], keys, 5);
+    chSysLock();
+    if (memcmp(kb_report_buf, new_kb, 8) != 0) {
+        memcpy(kb_report_buf, new_kb, 8);
+        f_report_update |= 0x01;
+    }
+    uint8_t zero_nk[14] = {0};
+    if (memcmp(nkro_report_buf, zero_nk, 14) != 0) {
+        memset(nkro_report_buf, 0, 14);
+        f_report_update |= 0x02;
+    }
+    chSysUnlock();
+}
+
+void bts_send_nkro_report(uint8_t mods, const uint8_t *bits, uint8_t bits_len) {
+    uint8_t new_kb[8]   = {mods, 0, 0, 0, 0, 0, 0, 0};
+    uint8_t new_nk[14]  = {0};
+    uint8_t slot        = 2;
+    if (bits) {
+        uint8_t max_b = (bits_len < 14) ? bits_len : 14;
+        for (uint8_t b = 0; b < max_b; b++) {
+            uint8_t v = bits[b];
+            if (!v) continue;
+            for (uint8_t bit = 0; bit < 8; bit++) {
+                if (v & (1U << bit)) {
+                    uint8_t kc = (uint8_t)((b << 3) | bit);
+                    if (kc < 4) continue;
+                    if (slot < 7) new_kb[slot++] = kc;
+                    else if (nkro_enable) new_nk[b] |= (uint8_t)(1U << bit);
+                }
+            }
+        }
+    }
+    chSysLock();
+    if (memcmp(kb_report_buf, new_kb, 8) != 0) {
+        memcpy(kb_report_buf, new_kb, 8);
+        f_report_update |= 0x01;
+    }
+    if (memcmp(nkro_report_buf, new_nk, 14) != 0) {
+        memcpy(nkro_report_buf, new_nk, 14);
+        f_report_update |= 0x02;
+    }
+    chSysUnlock();
+}
+
+bool bts_send_consumer(uint16_t usage) {
+    consumer_report_buf = usage;
+    return set_sevent(3, (const uint8_t *)&consumer_report_buf, 2);
+}
+
+bool bts_send_system(uint8_t usage) {
+    system_report_buf = (usage >= 0x81 && usage <= 0x83) ? (uint8_t)(1U << (usage - 0x81)) : 0;
+    return set_sevent(4, &system_report_buf, 1);
 }
