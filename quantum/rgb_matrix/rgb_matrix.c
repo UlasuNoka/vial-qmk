@@ -259,13 +259,20 @@ static void rgb_task_timers(void) {
 
     // Update double buffer last hit timers
 #ifdef RGB_MATRIX_KEYREACTIVE_ENABLED
-    uint8_t count = last_hit_buffer.count;
-    for (uint8_t i = 0; i < count; ++i) {
+    for (uint8_t i = 0; i < last_hit_buffer.count;) {
         if (UINT16_MAX - deltaTime < last_hit_buffer.tick[i]) {
+            uint8_t tail = last_hit_buffer.count - 1 - i;
+            if (tail) {
+                memmove(&last_hit_buffer.x[i], &last_hit_buffer.x[i + 1], tail);
+                memmove(&last_hit_buffer.y[i], &last_hit_buffer.y[i + 1], tail);
+                memmove(&last_hit_buffer.index[i], &last_hit_buffer.index[i + 1], tail);
+                memmove(&last_hit_buffer.tick[i], &last_hit_buffer.tick[i + 1], tail * sizeof(uint16_t));
+            }
             last_hit_buffer.count--;
             continue;
         }
         last_hit_buffer.tick[i] += deltaTime;
+        i++;
     }
 #endif // RGB_MATRIX_KEYREACTIVE_ENABLED
 }

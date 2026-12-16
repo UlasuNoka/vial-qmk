@@ -71,6 +71,7 @@
 
 // RGB Matrix Config
 #define RGB_MATRIX_SHUTDOWN_PIN A15
+#define LED_HITS_TO_REMEMBER 16
 
 // Encoder Config
 #define ENCODER_DEFAULT_POS 0x0
